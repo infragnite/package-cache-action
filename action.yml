@@ -21,11 +21,20 @@ inputs:
       keeping what is there. Run it after anything that rewrites that file, such as actions/setup-java.
     required: false
     default: 'false'
+  publish:
+    description: >-
+      Also get a publish token (output publish-token, 1 h), which may write our own artifacts to the
+      cache's /hosted. The repository needs `publish` in the cache's trust list, for the job's ref.
+    required: false
+    default: 'false'
 
 outputs:
   token:
     description: 'The cache token (6 h), for other downloads: Basic auth with any user name, or Bearer'
     value: ${{ steps.token.outputs.token }}
+  publish-token:
+    description: "With publish: 'true', the token that may publish. Pass it only to the step that publishes."
+    value: ${{ steps.publish-token.outputs.token }}
 
 runs:
   using: 'composite'
@@ -65,6 +74,32 @@ runs:
           echo "PACKAGE_CACHE_URL=$CACHE_URL"
           echo "PACKAGE_CACHE_TOKEN=$token"
         } >> "$GITHUB_ENV"
+
+    - name: Get a publish token
+      id: publish-token
+      if: inputs.publish == 'true'
+      shell: bash
+      env:
+        CACHE_URL: ${{ inputs.url }}
+      # Only an output, not in the job's environment: other steps, and what they run, do not see it.
+      run: |
+        set -euo pipefail
+        retry=(--retry 6 --retry-max-time 60 --max-time 30)
+        oidc_response=$(curl -fsS "${retry[@]}" -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+          "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=${CACHE_URL#https://}" || true)
+        oidc=$(printf '%s' "$oidc_response" | sed -n 's/.*"value":"\([^"]*\)".*/\1/p')
+        if [ -z "$oidc" ]; then
+          echo "::error::package-cache: GitHub did not issue an OIDC token"
+          exit 1
+        fi
+        response=$(curl -sS "${retry[@]}" -X POST -H "Authorization: Bearer $oidc" "$CACHE_URL/token/publish" || true)
+        token=$(printf '%s' "$response" | sed -n 's/.*"token":"\([^"]*\)".*/\1/p')
+        if [ -z "$token" ]; then
+          echo "::error::package-cache: $CACHE_URL refused a publish token: $response"
+          exit 1
+        fi
+        echo "::add-mask::$token"
+        echo "token=$token" >> "$GITHUB_OUTPUT"
 
     - name: Send Gradle's downloads through the cache
       if: inputs.gradle == 'true'

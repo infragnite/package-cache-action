@@ -31,7 +31,28 @@ Inputs:
 - `maven` (default `false`): adds the cache as Central's mirror, and its server, to
   `~/.m2/settings.xml` and keeps the rest of the file. Run it after `actions/setup-java`, which
   rewrites that file. It fails if another mirror already covers Central.
+- `publish` (default `false`): also gets a token that may publish our own artifacts, output
+  `publish-token` (valid 1 hour). See below.
 
 Outputs `token`, and sets `PACKAGE_CACHE_URL` and `PACKAGE_CACHE_TOKEN` for other downloads:
 `curl -u ci:$PACKAGE_CACHE_TOKEN $PACKAGE_CACHE_URL/gradle-dist/gradle-8.10.2-bin.zip`, or
 `$PACKAGE_CACHE_URL/github/<owner>/<repo>/releases/download/<tag>/<file>`.
+
+## Publishing
+
+The cache also hosts our own artifacts: Maven ones under `/hosted/maven`, other files under
+`/hosted/files`. A repository publishes when the cache's trust list gives it `publish` for the ref
+the job runs on. The publish token is only an output, so pass it to the one step that publishes:
+
+```yaml
+  - id: cache
+    uses: infragnite/package-cache-action@<commit sha>
+    with:
+      publish: 'true'
+  - run: curl -f -u "ci:$PACKAGE_PUBLISH_TOKEN" -T my-tool "$PACKAGE_CACHE_URL/hosted/files/<owner>/my-tool/1.0/my-tool"
+    env:
+      PACKAGE_PUBLISH_TOKEN: ${{ steps.cache.outputs.publish-token }}
+```
+
+Gradle and Maven publish to the repository URL `https://maven.infragnite.dev/hosted/maven`, user
+`ci`, with the same token as password. A published file is never replaced: a second upload gets 409.
